@@ -58,6 +58,24 @@ PRICE_PATTERNS = [
 # Amazon throttles aggressive scrapers. Sleep between requests to be polite.
 REQUEST_DELAY_SECONDS = 1.5
 
+# Amazon intermittently serves a captcha page to GitHub-runner IPs. Whether a
+# given request is blocked is close to random, so retry each book with a
+# growing pause before counting it as failed.
+MAX_ATTEMPTS = 4
+RETRY_BACKOFF_SECONDS = (6, 15, 30)
+RETRYABLE = ("blocked (captcha)", "HTTP 5", "HTTP 429", "URL error", "network")
+
+
+def fetch_with_retry(asin: str) -> Tuple[Optional[float], str]:
+    """fetch_amazon_price with retries on transient failures (captcha, 5xx, network)."""
+    price, reason = fetch_amazon_price(asin)
+    for attempt in range(1, MAX_ATTEMPTS):
+        if price is not None or not reason.startswith(RETRYABLE):
+            break
+        time.sleep(RETRY_BACKOFF_SECONDS[min(attempt - 1, len(RETRY_BACKOFF_SECONDS) - 1)])
+        price, reason = fetch_amazon_price(asin)
+    return (price, reason)
+
 
 def extract_asin(amazon_url: str) -> Optional[str]:
     """Parse the ASIN out of an amazon.com/dp/<ASIN>?... URL."""
@@ -145,7 +163,7 @@ def main() -> int:
         if i > 0:
             time.sleep(REQUEST_DELAY_SECONDS)
 
-        price, reason = fetch_amazon_price(asin)
+        price, reason = fetch_with_retry(asin)
         old_price = book.get("price", 0)
 
         if price is None:

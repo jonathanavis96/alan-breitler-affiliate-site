@@ -58,7 +58,21 @@ jobs:
           if [ "${DRY_RUN}" = "true" ]; then
             ARGS="--dry-run"
           fi
-          python3 scripts/refresh-book-prices.py $ARGS 2>&1 | tee /tmp/refresh.log
+          # Amazon intermittently captchas runner IPs; the script retries each
+          # book itself, and if most books still fail we wait and rerun it.
+          for attempt in 1 2 3; do
+            git checkout -- data/library.json
+            if python3 scripts/refresh-book-prices.py $ARGS 2>&1 | tee /tmp/refresh.log; then
+              break
+            fi
+            if [ "$attempt" = "3" ]; then
+              echo "Amazon blocked all 3 attempts" >&2
+              tail -5 /tmp/refresh.log >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            echo "Attempt $attempt failed; waiting 3 minutes before retrying"
+            sleep 180
+          done
           tail -5 /tmp/refresh.log >> "$GITHUB_STEP_SUMMARY"
 
       - name: Detect changes
